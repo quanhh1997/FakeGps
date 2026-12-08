@@ -1,0 +1,18 @@
+package vn.pinly;
+import android.app.*;import android.content.*;import android.location.*;import android.os.*;
+
+public class MockService extends Service {
+ public static volatile String details="{}";
+ public static volatile boolean running=false;
+ LocationDrift drift; int driftRadius;
+ LocationManager lm; Handler handler=new Handler(Looper.getMainLooper());double lat,lon; long deadline; boolean failed=false;
+ final Runnable tick=new Runnable(){public void run(){if(deadline>0&&SystemClock.elapsedRealtime()>=deadline){stopSelf();return;}try{long now=SystemClock.elapsedRealtime();double[] position=drift.positionAt(now); details=new org.json.JSONObject().put("lat",position[0]).put("lon",position[1]).put("centerLat",lat).put("centerLon",lon).put("radius",driftRadius).put("nextChangeSeconds",Math.max(0,(drift.getNextChangeAt()-now+999)/1000)).toString();for(String p:new String[]{"gps","network","fused"}){Location l=new Location(p);l.setLatitude(position[0]);l.setLongitude(position[1]);l.setAltitude(10);l.setAccuracy(5);l.setSpeed(0);l.setBearing(0);l.setTime(System.currentTimeMillis());l.setElapsedRealtimeNanos(SystemClock.elapsedRealtimeNanos());lm.setTestProviderLocation(p,l);}state("active");handler.postDelayed(this,1000);}catch(Exception e){failed=true;state("error");stopSelf();}}};
+ void state(String s){getSharedPreferences("session",0).edit().putString("state",s).apply();}
+ @Override public void onCreate(){super.onCreate();running=true;lm=(LocationManager)getSystemService(LOCATION_SERVICE);NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("mock","Phiên giả lập",NotificationManager.IMPORTANCE_LOW));}
+ @Override public int onStartCommand(Intent i,int flags,int id){if(i==null||"stop".equals(i.getAction())){stopSelf();return START_NOT_STICKY;}lat=i.getDoubleExtra("lat",0);lon=i.getDoubleExtra("lon",0);driftRadius=Math.max(0,Math.min(29,i.getIntExtra("driftRadius",0)));try{drift=new LocationDrift(lat,lon,driftRadius,new java.util.Random());}catch(IllegalArgumentException invalid){failed=true;state("error");stopSelf();return START_NOT_STICKY;}int minutes=Math.max(0,Math.min(120,i.getIntExtra("minutes",0)));deadline=minutes==0?0:SystemClock.elapsedRealtime()+minutes*60000L;
+ PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE);PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,MockService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE);
+ Notification n=new Notification.Builder(this,"mock").setSmallIcon(vn.pinly.R.drawable.ic_pin).setContentTitle("Pinly · Đang giả lập vị trí").setContentText(String.format(java.util.Locale.US,"%.5f, %.5f · "+(driftRadius>0?"Dao động ≤ "+driftRadius+" m · 30s/lần":"Cố định"),lat,lon)).setContentIntent(open).setOngoing(true).addAction(new Notification.Action.Builder(null,"Dừng",stop).build()).build();
+ startForeground(1,n);handler.removeCallbacks(tick);try{for(String p:new String[]{"gps","network","fused"}){lm.addTestProvider(p,false,false,false,false,true,true,true,android.location.provider.ProviderProperties.POWER_USAGE_LOW,android.location.provider.ProviderProperties.ACCURACY_FINE);lm.setTestProviderEnabled(p,true);}failed=false;handler.post(tick);}catch(Exception e){failed=true;state("error");stopSelf();}return START_NOT_STICKY;}
+ @Override public void onDestroy(){details="{}";handler.removeCallbacks(tick);if(lm!=null)for(String p:new String[]{"gps","network","fused"})try{lm.removeTestProvider(p);}catch(Exception ignored){}running=false;state(failed?"error":"idle");stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();}
+ @Override public IBinder onBind(Intent i){return null;}
+}
